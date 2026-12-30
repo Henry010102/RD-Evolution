@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { verifyToken } from "@/lib/auth";
 import { cookies } from "next/headers";
 import { generateDownloadPresignedUrl } from "@/lib/storage";
+import { writeFile, mkdir } from "fs/promises";
+import path from "path";
 
 export async function GET(request: Request) {
   try {
@@ -97,16 +99,59 @@ export async function POST(request: Request) {
       );
     }
 
-    const {
-      projectId,
-      name,
-      fileName,
-      format,
-      fileUrl,
-      fileSize,
-      defaultScale,
-      backgroundColor,
-    } = await request.json();
+    const contentType = request.headers.get("content-type") || "";
+    let projectId: string;
+    let name: string;
+    let fileName: string;
+    let format: string;
+    let fileUrl: string;
+    let fileSize: number = 0;
+    let defaultScale: number = 1.0;
+    let backgroundColor: string = "#f8fafc";
+
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      projectId = formData.get("projectId") as string;
+      name = formData.get("name") as string;
+      const file = formData.get("file") as File | null;
+
+      if (!projectId || !name) {
+        return NextResponse.json(
+          { error: "Thiếu thông tin mô hình 3D bắt buộc" },
+          { status: 400 },
+        );
+      }
+
+      if (file) {
+        const uploadDir = path.join(process.cwd(), "public", "uploads");
+        await mkdir(uploadDir, { recursive: true });
+        const buffer = Buffer.from(await file.arrayBuffer());
+        const cleanFileName = `${Date.now()}-${file.name.replace(/\s+/g, "_")}`;
+        const filePath = path.join(uploadDir, cleanFileName);
+        await writeFile(filePath, buffer);
+        fileUrl = `/uploads/${cleanFileName}`;
+        fileName = file.name;
+        fileSize = file.size;
+        format = file.name.split(".").pop()?.toLowerCase() || "glb";
+      } else {
+        fileUrl = (formData.get("fileUrl") as string) || "files/sample_conveyor.glb";
+        fileName = (formData.get("fileName") as string) || name;
+        format = (formData.get("format") as string) || "glb";
+        fileSize = Number(formData.get("fileSize")) || 0;
+      }
+      defaultScale = Number(formData.get("defaultScale")) || 1.0;
+      backgroundColor = (formData.get("backgroundColor") as string) || "#f8fafc";
+    } else {
+      const body = await request.json();
+      projectId = body.projectId;
+      name = body.name;
+      fileName = body.fileName || name;
+      format = body.format || "glb";
+      fileUrl = body.fileUrl;
+      fileSize = body.fileSize || 0;
+      defaultScale = body.defaultScale || 1.0;
+      backgroundColor = body.backgroundColor || "#f8fafc";
+    }
 
     if (!projectId || !name || !fileUrl) {
       return NextResponse.json(

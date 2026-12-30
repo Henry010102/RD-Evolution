@@ -47,6 +47,12 @@ enum FileStatus {
   OBSOLETE
 }
 
+enum NodeType {
+  ASSEMBLY
+  SUB_ASSEMBLY
+  PART
+}
+
 model User {
   id            String   @id @default(uuid())
   email         String   @unique
@@ -197,6 +203,7 @@ model Model3DItem {
   project         Project          @relation("ProjectModels", fields: [projectId], references: [id], onDelete: Cascade)
   creator         User             @relation("ModelCreator", fields: [createdById], references: [id])
   attachments     ModelAttachment[] @relation("ModelAttachments")
+  assemblyNodes   AssemblyNode[]   @relation("ModelAssemblyNodes")
 
   @@map("model_3d_items")
 }
@@ -214,4 +221,36 @@ model ModelAttachment {
   model         Model3DItem  @relation("ModelAttachments", fields: [modelId], references: [id], onDelete: Cascade)
 
   @@map("model_attachments")
+}
+
+model AssemblyNode {
+  id          String        @id @default(uuid())
+  modelId     String        @map("model_id")
+  parentId    String?       @map("parent_id")
+  name        String
+  nodeType    NodeType      @default(PART) @map("node_type")
+  meshName    String?       @map("mesh_name")
+  properties  String?       // JSON string for metadata (weight, material, supplier)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  model       Model3DItem   @relation("ModelAssemblyNodes", fields: [modelId], references: [id], onDelete: Cascade)
+  parent      AssemblyNode? @relation("NodeHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children    AssemblyNode[] @relation("NodeHierarchy")
+  drawings    NodeDrawingMapping[] @relation("NodeDrawings")
+
+  @@map("assembly_nodes")
+}
+
+model NodeDrawingMapping {
+  id          String       @id @default(uuid())
+  nodeId      String       @map("node_id")
+  fileName    String       @map("file_name")
+  fileUrl     String       @map("file_url")
+  fileType    String       @map("file_type") // PDF, DWG, IMAGE
+  fileSize    Int          @map("file_size")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  node        AssemblyNode @relation("NodeDrawings", fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("node_drawing_mappings")
 }

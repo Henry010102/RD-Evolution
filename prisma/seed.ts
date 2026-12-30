@@ -1,4 +1,4 @@
-import { PrismaClient, Role, ProjectStatus, TaskStatus, TaskPriority, FileType, FileStatus } from '@prisma/client'
+import { PrismaClient, Role, ProjectStatus, TaskStatus, TaskPriority, FileType, FileStatus, NodeType } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 
 const prisma = new PrismaClient()
@@ -6,7 +6,9 @@ const prisma = new PrismaClient()
 async function main() {
   console.log('🌱 Seeding database...')
 
-  // Clear existing data
+  // Clear existing data in correct dependency order
+  await prisma.nodeDrawingMapping.deleteMany()
+  await prisma.assemblyNode.deleteMany()
   await prisma.auditLog.deleteMany()
   await prisma.comment.deleteMany()
   await prisma.designFile.deleteMany()
@@ -99,20 +101,97 @@ async function main() {
     },
   })
 
-  // 5. Create Sample Design File
-  await prisma.designFile.create({
+  // 5. Create Sample 3D Model Item with Assembly Tree & Drawing Mappings
+  const model3D = await prisma.model3DItem.create({
     data: {
       projectId: project.id,
-      taskId: task.id,
+      name: 'Cụm Băng Tải Tự Động V2',
       fileName: 'conveyor_assembly_v1.glb',
-      fileType: FileType.MODEL_3D,
-      fileExtension: 'glb',
+      format: 'glb',
       fileUrl: 'files/sample_conveyor.glb',
-      fileSize: 2048576, // 2MB
-      version: '1.0',
-      status: FileStatus.RELEASED,
-      changelog: 'Phiên bản ban hành đầu tiên phục vụ kiểm tra sản xuất.',
-      uploadedById: engineer.id,
+      fileSize: 2048576,
+      defaultScale: 1.0,
+      backgroundColor: '#0f172a',
+      createdById: engineer.id,
+      attachments: {
+        create: [
+          {
+            fileName: 'Assembly_Drawing_A1.pdf',
+            fileType: 'application/pdf',
+            extension: 'pdf',
+            fileUrl: 'files/drawings/Assembly_Drawing_A1.pdf',
+            fileSize: 524288,
+          },
+        ],
+      },
+    },
+  })
+
+  // Root Assembly Node
+  const rootNode = await prisma.assemblyNode.create({
+    data: {
+      modelId: model3D.id,
+      name: 'Root_Assembly_Conveyor',
+      nodeType: NodeType.ASSEMBLY,
+      meshName: 'Root',
+      properties: JSON.stringify({ weight: '45.5kg', material: 'Aluminium 6061', supplier: 'In-house' }),
+    },
+  })
+
+  // Sub-Assembly Node
+  const subAssemblyNode = await prisma.assemblyNode.create({
+    data: {
+      modelId: model3D.id,
+      parentId: rootNode.id,
+      name: 'SubAssembly_DriveRoller',
+      nodeType: NodeType.SUB_ASSEMBLY,
+      meshName: 'DriveRoller_Sub',
+      properties: JSON.stringify({ weight: '12.2kg', material: 'Steel C45', supplier: 'VinaMech' }),
+    },
+  })
+
+  // Part Node 1
+  const part1 = await prisma.assemblyNode.create({
+    data: {
+      modelId: model3D.id,
+      parentId: subAssemblyNode.id,
+      name: 'Part_RollerShaft_01',
+      nodeType: NodeType.PART,
+      meshName: 'RollerShaft',
+      properties: JSON.stringify({ weight: '3.5kg', material: 'SUS304', tolerance: '±0.02mm' }),
+    },
+  })
+
+  // Add Drawing Mappings to Part 1
+  await prisma.nodeDrawingMapping.create({
+    data: {
+      nodeId: part1.id,
+      fileName: 'Drawing_RollerShaft_ISO.pdf',
+      fileUrl: 'files/drawings/Drawing_RollerShaft_ISO.pdf',
+      fileType: 'PDF',
+      fileSize: 104857,
+    },
+  })
+
+  // Part Node 2
+  const part2 = await prisma.assemblyNode.create({
+    data: {
+      modelId: model3D.id,
+      parentId: subAssemblyNode.id,
+      name: 'Part_BearingBlock_02',
+      nodeType: NodeType.PART,
+      meshName: 'BearingBlock',
+      properties: JSON.stringify({ weight: '1.8kg', material: 'Cast Iron', tolerance: '±0.05mm' }),
+    },
+  })
+
+  await prisma.nodeDrawingMapping.create({
+    data: {
+      nodeId: part2.id,
+      fileName: 'Drawing_BearingBlock_Spec.pdf',
+      fileUrl: 'files/drawings/Drawing_BearingBlock_Spec.pdf',
+      fileType: 'PDF',
+      fileSize: 89128,
     },
   })
 
@@ -125,7 +204,7 @@ async function main() {
     },
   })
 
-  console.log('🎉 Seeding completed successfully!')
+  console.log('🎉 Seeding completed successfully with Assembly Tree and Drawings!')
 }
 
 main()
