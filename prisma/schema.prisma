@@ -1,0 +1,217 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  ENGINEER
+  VIEWER
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ARCHIVED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  DONE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum FileType {
+  MODEL_3D
+  PDF
+  EXCEL
+}
+
+enum FileStatus {
+  DRAFT
+  RELEASED
+  OBSOLETE
+}
+
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  username      String   @unique
+  passwordHash  String   @map("password_hash")
+  fullName      String   @map("full_name")
+  department    String
+  role          Role     @default(VIEWER)
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  createdProjects      Project[]            @relation("ProjectCreator")
+  assignedTasks        Task[]               @relation("TaskAssignee")
+  createdTasks         Task[]               @relation("TaskCreator")
+  uploadedFiles        DesignFile[]         @relation("FileUploader")
+  createdModels        Model3DItem[]        @relation("ModelCreator")
+  comments             Comment[]            @relation("UserComments")
+  permissions          ProjectPermission[]  @relation("UserPermissions")
+  auditLogs            AuditLog[]           @relation("UserAuditLogs")
+
+  @@map("users")
+}
+
+model Project {
+  id          String        @id @default(uuid())
+  code        String        @unique // e.g. SP-001
+  name        String
+  description String?
+  status      ProjectStatus @default(ACTIVE)
+  createdById String        @map("created_by")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  createdBy   User          @relation("ProjectCreator", fields: [createdById], references: [id])
+  tasks       Task[]        @relation("ProjectTasks")
+  files       DesignFile[]  @relation("ProjectFiles")
+  models3D    Model3DItem[] @relation("ProjectModels")
+  permissions ProjectPermission[] @relation("ProjectPermissions")
+
+  @@map("projects")
+}
+
+model ProjectPermission {
+  id          String   @id @default(uuid())
+  projectId   String   @map("project_id")
+  userId      String   @map("user_id")
+  canUpload   Boolean  @default(false) @map("can_upload")
+  canDownload Boolean  @default(true) @map("can_download")
+  canApprove  Boolean  @default(false) @map("can_approve")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  project     Project  @relation("ProjectPermissions", fields: [projectId], references: [id], onDelete: Cascade)
+  user        User     @relation("UserPermissions", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@map("project_permissions")
+}
+
+model Task {
+  id          String       @id @default(uuid())
+  projectId   String       @map("project_id")
+  title       String
+  description String?
+  status      TaskStatus   @default(TODO)
+  priority    TaskPriority @default(MEDIUM)
+  assignedToId String?     @map("assigned_to")
+  createdById String       @map("created_by")
+  dueDate     DateTime?    @map("due_date")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  project     Project      @relation("ProjectTasks", fields: [projectId], references: [id], onDelete: Cascade)
+  assignee    User?        @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy   User         @relation("TaskCreator", fields: [createdById], references: [id])
+  files       DesignFile[] @relation("TaskFiles")
+  comments    Comment[]    @relation("TaskComments")
+
+  @@map("tasks")
+}
+
+model DesignFile {
+  id           String     @id @default(uuid())
+  projectId    String     @map("project_id")
+  taskId       String?    @map("task_id")
+  fileName     String     @map("file_name")
+  fileType     FileType   @map("file_type")
+  fileExtension String    @map("file_extension")
+  fileUrl      String     @map("file_url") // S3/MinIO key or URL
+  fileSize     Int        @map("file_size") // in bytes
+  version      String     @default("1.0")
+  status       FileStatus @default(DRAFT)
+  changelog    String?
+  uploadedById String     @map("uploaded_by")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  project      Project    @relation("ProjectFiles", fields: [projectId], references: [id], onDelete: Cascade)
+  task         Task?      @relation("TaskFiles", fields: [taskId], references: [id], onDelete: SetNull)
+  uploader     User       @relation("FileUploader", fields: [uploadedById], references: [id])
+
+  @@map("design_files")
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  taskId    String   @map("task_id")
+  userId    String   @map("user_id")
+  content   String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  task      Task     @relation("TaskComments", fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation("UserComments", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("comments")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id")
+  action     String   // e.g. UPLOAD_FILE, DOWNLOAD_FILE, APPROVE_FILE, CREATE_TASK
+  targetType String   @map("target_type") // e.g. FILE, TASK, PROJECT, USER
+  targetId   String?  @map("target_id")
+  details    String?  // JSON string or description
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user       User?    @relation("UserAuditLogs", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}
+
+model Model3DItem {
+  id              String           @id @default(uuid())
+  projectId       String           @map("project_id")
+  name            String
+  isVisible       Boolean          @default(true) @map("is_visible")
+  fileName        String           @map("file_name")
+  format          String           // glb, gltf, obj, stl, etc.
+  fileUrl         String           @map("file_url")
+  fileSize        Int              @map("file_size")
+  defaultScale    Float            @default(1.0) @map("default_scale")
+  backgroundColor String           @default("#0f172a") @map("background_color")
+  createdById     String           @map("created_by")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  project         Project          @relation("ProjectModels", fields: [projectId], references: [id], onDelete: Cascade)
+  creator         User             @relation("ModelCreator", fields: [createdById], references: [id])
+  attachments     ModelAttachment[] @relation("ModelAttachments")
+
+  @@map("model_3d_items")
+}
+
+model ModelAttachment {
+  id            String       @id @default(uuid())
+  modelId       String       @map("model_id")
+  fileName      String       @map("file_name")
+  fileType      String       @map("file_type")
+  extension     String
+  fileUrl       String       @map("file_url")
+  fileSize      Int          @map("file_size")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  model         Model3DItem  @relation("ModelAttachments", fields: [modelId], references: [id], onDelete: Cascade)
+
+  @@map("model_attachments")
+}
